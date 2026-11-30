@@ -21,7 +21,7 @@
    - `verilog/riscv-cpu/riscv-cpu.srcs/sources_1/new/RiscVCPU/` 下所有 `.v` 文件
      （含 `stages/`、`pipe_regs/`、`alu/`、`control/`、`regfile/`、`forwarding/`、`io/`、`cores/` 各子目录，以及顶层 `Nexys4DDRTop.v`）
    - `verilog/riscv-cpu/riscv-cpu.srcs/sources_1/new/peripherals/` 下所有 `.v` 文件
-     （外设电路，当前含 `mmio/MMIO.v`；后续 `vga/`、`ps2/` 也放于此）
+     （外设电路：`mmio/`、`ps2/`、`vga/`，及板级 demo 顶层 `VGAPSDemo.v`）
 
 3. **测试文件**（仅限 Testbench）
    - `verilog/riscv-cpu/riscv-cpu.srcs/sim_1/new/` 下的 `*.sv` Testbench 文件
@@ -92,6 +92,9 @@
      - `stages/` 五级流水段、`pipe_regs/` 流水寄存器、`alu/` 运算器件、`control/` 控制器、`regfile/` 寄存器堆、`forwarding/` 转发与冒险检测、`io/` 分频与数码管、`cores/` 各 CPU 变体封装
    - `peripherals/` —— **外设电路**（不属于 CPU 架构本身的电路统一放这里）
      - `mmio/` MMIO 寄存器组（已实现）
+     - `ps2/` PS/2 键盘接收器与 FIFO（PS2Receiver/KeyFIFO/KeyController）
+     - `vga/` 字符 VGA 控制器（VGACtrl/CharFB/FontROM/Palette/PixelClock/VGA）
+     - `VGAPSDemo.v` 外设板级验证 demo 顶层
    - `mem/` —— 测试程序（.mem，Agent 不查看）
    - 约束 `constrs_1/`、测试台 `sim_1/`（位于 `riscv-cpu.srcs/` 下）
 
