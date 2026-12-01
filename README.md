@@ -33,7 +33,9 @@ software/tetris/
 ```
 riscv-cpu/riscv-cpu.srcs/
 ├── constrs_1/new/Nexys4_DDR_Master.xdc        # 引脚与时钟约束
-├── sim_1/new/PipeliningTestbench.sv           # 仿真测试台（打印逐周期流水状态）
+├── sim_1/new/PipeliningTestbench.sv           # CPU 仿真测试台（打印逐周期流水状态）
+├── sim_1/new/VGATestbench.sv                  # VGA 外设链验证测试台（时序/帧缓冲/字库/调色板/全链路）
+├── sim_1/new/PS2Testbench.sv                  # PS/2 接收器 + 键盘 FIFO 验证测试台
 └── sources_1/new/
     ├── mem/                                   # 测试程序（.mem）
     │   ├── InterruptTest_fixed.mem            # ★当前顶层使用：补丁版单级中断测试
@@ -52,8 +54,21 @@ riscv-cpu/riscv-cpu.srcs/
     │   ├── io/                                # 分频器与数码管显示（Divider/LedDisplay）
     │   └── cores/                             # 四个 CPU 变体封装
     └── peripherals/                           # 外设电路（非 CPU 架构部分）
-        └── mmio/
-            └── MMIO.v                         # MMIO 外设寄存器组（SYS_ID/按键/LED/数码管/TICK_MS/CYCLES/RNG/KEY_*）
+        ├── mmio/
+        │   └── MMIO.v                         # MMIO 外设寄存器组（SYS_ID/按键/LED/数码管/TICK_MS/CYCLES/RNG/KEY_*）
+        ├── ps2/                               # PS/2 键盘控制器
+        │   ├── PS2Receiver.v                  # 11 位帧接收器（奇校验 + valid 脉冲）
+        │   ├── KeyFIFO.v                      # 16×8 扫描码 FIFO（含溢出标志）
+        │   └── KeyController.v                # 接收器 + FIFO 顶层
+        ├── vga/                               # 字符 VGA 控制器
+        │   ├── VGACtrl.v                      # 640×480@60Hz 行场时序发生器
+        │   ├── CharFB.v                       # 字符帧缓冲双口 BRAM（1200 字，字节使能）
+        │   ├── FontROM.v                      # CP437 8×16 字库 ROM（font8x16.mem）
+        │   ├── Palette.v                      # 16 项 RGB444 调色板
+        │   ├── PixelClock.v                   # MMCM 100MHz→25.175MHz 像素时钟
+        │   ├── VGA.v                          # VGA 控制器顶层（三级像素流水）
+        │   └── font8x16.mem                   # 字库点阵数据（CP437/VGA 8×16，256×16B）
+        └── VGAPSDemo.v                        # 外设板级验证 demo 顶层（彩块填充 + 键盘扫描码回显）
 ```
 
 ## 3. 电路中的几个 CPU
