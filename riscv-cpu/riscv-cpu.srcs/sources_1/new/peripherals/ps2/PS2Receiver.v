@@ -36,8 +36,8 @@ module PS2Receiver(
 
     // ---------- 移位接收 ----------
     // 传输顺序：bit0=start, bit1..8=data(LSB 先发), bit9=parity, bit10=stop。
-    // 接收 10 位（start..parity）后，shift 布局：
-    //   shift[9]=start, shift[8]=D0, shift[7]=D1, ..., shift[1]=D7, shift[0]=parity
+    // 前 10 个下降沿把 start..parity 移入 shift（shift <= {data_s2, shift[10:1]}）：
+    //   shift[10]=parity, shift[9:2]={D7..D0}, shift[1]=start, shift[0]=0
     reg [3:0]  bitcnt = 4'd0;
     reg [10:0] shift  = 11'b0;
 
@@ -52,11 +52,11 @@ module PS2Receiver(
             if (clk_fell) begin
                 if (bitcnt == 4'd10) begin
                     // 此刻下降沿带来的是停止位（第 11 位）。
-                    // 校验：start=shift[9]==0, stop=data_s2==1,
-                    //       奇校验 = {D7..D0, parity} = shift[8:0] 中 1 的个数为奇数
+                    // 校验：start=shift[1]==0, stop=data_s2==1,
+                    //       奇校验 = {D7..D0, parity} = shift[10:2] 中 1 的个数为奇数
                     bitcnt <= 4'd0;
-                    if (shift[9] == 1'b0 && data_s2 == 1'b1 && (^shift[8:0]) == 1'b1) begin
-                        scancode <= shift[8:1];  // {D0,D1,...,D7} → 恢复原始扫描码
+                    if (shift[1] == 1'b0 && data_s2 == 1'b1 && (^shift[10:2]) == 1'b1) begin
+                        scancode <= shift[9:2];  // {D7..D0} → 恢复原始扫描码
                         valid    <= 1'b1;
                     end
                     shift <= 11'b0;

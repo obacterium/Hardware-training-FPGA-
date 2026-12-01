@@ -118,7 +118,7 @@ module VGATestbench;
             fb_write(11'd5, 4'b1111, 32'hAABBCCDD); fb_read_task(11'd5, got);
             if (got !== 32'hAABBCCDD) begin fail("CharFB full-word write"); $display("    got %h", got); end
             fb_write(11'd5, 4'b0011, 32'hFFFF1122); fb_read_task(11'd5, got);
-            if (got !== 32'hCCDD1122) begin fail("CharFB low-half write"); $display("    got %h", got); end
+            if (got !== 32'hAABB1122) begin fail("CharFB low-half write"); $display("    got %h", got); end
             fb_write(11'd5, 4'b1100, 32'h3344FFFF); fb_read_task(11'd5, got);
             if (got !== 32'h33441122) begin fail("CharFB high-half write"); $display("    got %h", got); end
             fb_write(11'd5, 4'b0001, 32'hFFFFFF99); fb_read_task(11'd5, got);
