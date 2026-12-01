@@ -12,6 +12,13 @@ crashpad/
 **/.ip_user_files/
 **/.runs/
 **/.gen/
+# 显式锚定（实测 **/.xxx/ 目录规则在本环境不生效，显式路径保证必中）
+/riscv-cpu/riscv-cpu.cache/
+/riscv-cpu/riscv-cpu.hw/
+/riscv-cpu/riscv-cpu.sim/
+/riscv-cpu/riscv-cpu.runs/
+/riscv-cpu/riscv-cpu.ip_user_files/
+/riscv-cpu/riscv-cpu.gen/
 
 # 仿真波形与中间文件
 **/*.wdb
