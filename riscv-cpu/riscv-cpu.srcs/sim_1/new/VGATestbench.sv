@@ -8,7 +8,9 @@
 module VGATestbench;
 
     localparam PCLK_PERIOD = 40;   // 25MHz（周期 40ns），功能验证与频率无关
-    localparam FONT_FILE = "E:/github/Hardware-training-FPGA-/riscv-cpu/riscv-cpu.srcs/sources_1/new/peripherals/vga/font8x16.mem";
+    localparam FONT_FILE = "../../../../riscv-cpu.srcs/sources_1/new/peripherals/vga/font8x16.mem";
+    // 相对路径以 Vivado GUI 行为仿真的工作目录（riscv-cpu.sim/sim_1/behav/xsim）为基准；
+    // 手工命令行仿真时请按实际工作目录改写，或用项目目录外的 tb 副本覆盖为绝对路径。
 
     reg pclk = 1'b0;
     reg RST = 1'b1;

@@ -10,6 +10,8 @@ crashpad/
 **/.hw/
 **/.sim/
 **/.ip_user_files/
+**/.runs/
+**/.gen/
 
 # 仿真波形与中间文件
 **/*.wdb
