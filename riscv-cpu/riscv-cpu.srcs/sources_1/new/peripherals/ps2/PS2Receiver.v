@@ -34,12 +34,21 @@ module PS2Receiver(
         data_s2 <= data_s1;
     end
 
-    // ---------- 移位接收 ----------
+    // ---------- 移位寄存器与位计数（声明提前，供失步超时块引用） ----------
     // 传输顺序：bit0=start, bit1..8=data(LSB 先发), bit9=parity, bit10=stop。
     // 前 10 个下降沿把 start..parity 移入 shift（shift <= {data_s2, shift[10:1]}）：
     //   shift[10]=parity, shift[9:2]={D7..D0}, shift[1]=start, shift[0]=0
     reg [3:0]  bitcnt = 4'd0;
     reg [10:0] shift  = 11'b0;
+
+    // ---------- 失步自恢复：帧中 PS2_CLK 长时间无跳变（>200us）则复位状态机 ----------
+    // （应对上游时钟毛刺/半帧中断导致的接收状态机卡死，bitcnt==0 的空闲期不计时）
+    reg [14:0] idle_cnt = 15'd0;
+    always @(posedge CLK) begin
+        if (RST || clk_fell)                  idle_cnt <= 15'd0;
+        else if (bitcnt != 4'd0 && clk_s2)    idle_cnt <= idle_cnt + 15'd1;
+    end
+    wire frame_timeout = (idle_cnt >= 15'd20_000);
 
     always @(posedge CLK) begin
         if (RST) begin
@@ -49,7 +58,10 @@ module PS2Receiver(
             valid    <= 1'b0;
         end else begin
             valid <= 1'b0;                       // 默认无脉冲
-            if (clk_fell) begin
+            if (frame_timeout) begin
+                bitcnt <= 4'd0;                  // 失步自恢复
+                shift  <= 11'b0;
+            end else if (clk_fell) begin
                 if (bitcnt == 4'd10) begin
                     // 此刻下降沿带来的是停止位（第 11 位）。
                     // 校验：start=shift[1]==0, stop=data_s2==1,
