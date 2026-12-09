@@ -5,8 +5,12 @@
 //   功能：
 //     1. PixelClock：100MHz → 25.175MHz 像素时钟（MMCM）；
 //     2. VGA：上电填充彩色方块（遍历 16 色调色板，方块字符 0xDB）；
-//     3. PS/2：屏幕左上角显示最新扫描码 2 位十六进制（白字）+ 已收帧计数 4 位十六进制（灰字，
-//        用于定位“键盘枚举后无按键数据”是上游 USB-HID 主机问题还是接收器问题）。
+//     3. PS/2：屏幕左上角显示诊断区（第 1 行）：
+//         列0-1  最新扫描码 2 位十六进制（白字，高位在前）
+//         列2-5  校验通过的帧计数（灰字）——PIC24 枚举成功后至少为 0001（BAT=AA）
+//         列6-9  PS2_CLK 下降沿计数（灰字）——与帧计数对照可定位链路：
+//                边沿≈0 → 上游完全没发数据；边沿≈帧数×11 → 全部解析成功；
+//                边沿≫帧数×11 → 线上有帧但解析失败（帧格式问题）
 //
 //   板载资源：CLK100、VGA_R/G/B、VGA_HS/VGA_VS、PS2_CLK/PS2_DATA。
 //   （本模块仅用于外设单独验收；正式游戏由组长在 Nexys4DDRTop 中集成。）
@@ -40,10 +44,18 @@ module VGAPSDemo(
     );
 
     // ---------------- PS/2 键盘 ----------------
+    // 接收器复位与显示复位解耦：POR 前 100ms 期间 VGA 显示复位，但接收器只在前 1ms 复位，
+    // 避免“枚举快的键盘其 BAT(0xAA) 落在长复位窗口内被丢弃”导致的差异（狼蛛有 AA、K106 没有）。
+    reg [16:0] rx_por = 17'd0;
+    always @(posedge CLK100) begin
+        if (rx_por < 17'd100_000) rx_por <= rx_por + 17'd1;
+    end
+    wire rx_rst = (rx_por < 17'd100_000);
+
     wire [7:0] scancode;
     wire       scancode_valid;
     KeyController keyboard (
-        .CLK(CLK100), .RST(rst),
+        .CLK(CLK100), .RST(rx_rst),
         .PS2_CLK(PS2_CLK), .PS2_DATA(PS2_DATA),
         .scancode(scancode), .scancode_valid(scancode_valid),
         .fifo_data(), .fifo_count(), .fifo_empty(), .fifo_full(), .fifo_overflow(),
@@ -58,8 +70,7 @@ module VGAPSDemo(
     end
 
     // ---------------- 帧计数（CLK100 域统计 scancode_valid，两拍同步到 pclk 域） ----------------
-    // 用于板级诊断：若“接上键盘只显示 AA、计数停在 0001”，说明 FPGA 之后再没收到任何帧，
-    // 问题在上游 USB-HID 主机（PIC24）与键盘的兼容性/供电，而非本模块。
+    // 诊断语义：若“接上键盘只显示 AA、计数停在 0001”，说明 FPGA 之后再没收到任何校验通过的帧。
     reg [15:0] frame_cnt = 16'd0;
     always @(posedge CLK100) begin
         if (rst) frame_cnt <= 16'd0;
@@ -69,6 +80,26 @@ module VGAPSDemo(
     always @(posedge pclk) begin
         cnt_s1 <= frame_cnt;
         cnt_s2 <= cnt_s1;
+    end
+
+    // ---------------- PS2_CLK 下降沿计数（CLK100 域，两拍同步到 pclk 域） ----------------
+    // 诊断语义：与帧计数对照即可定位链路——
+    //   边沿数≈0                → PIC24 完全没发东西（上游 USB/固件问题）；
+    //   边沿数≈帧数×11          → 帧全部解析成功；
+    //   边沿数远大于帧数×11     → 线上有帧但校验/解析不过（帧格式问题）。
+    reg        clk_s1 = 1'b1, clk_s2 = 1'b1, clk_s2_d = 1'b1;
+    reg [15:0] clk_edge_cnt = 16'd0;
+    always @(posedge CLK100) begin
+        clk_s1 <= PS2_CLK;
+        clk_s2 <= clk_s1;
+        clk_s2_d <= clk_s2;
+        if (rst) clk_edge_cnt <= 16'd0;
+        else if (clk_s2_d & ~clk_s2) clk_edge_cnt <= clk_edge_cnt + 16'd1;
+    end
+    reg [15:0] clkc_s1 = 16'd0, clkc_s2 = 16'd0;
+    always @(posedge pclk) begin
+        clkc_s1 <= clk_edge_cnt;
+        clkc_s2 <= clkc_s1;
     end
 
     // ---------------- 帧缓冲写（pclk 域）：先填彩块，后持续刷新左上角诊断区 ----------------
@@ -100,27 +131,36 @@ module VGAPSDemo(
     wire [15:0] key_cell_hi = {4'h1, 4'h0, hexchar(code_s2[7:4])};
     wire [15:0] key_cell_lo = {4'h1, 4'h0, hexchar(code_s2[3:0])};
     wire [31:0] key_word    = {key_cell_lo, key_cell_hi};
-    // 帧计数（灰字，4 位十六进制）：列2=最低位 … 列5=最高位
-    wire [15:0] cnt_cell_0 = {4'h9, 4'h0, hexchar(cnt_s2[3:0])};
-    wire [15:0] cnt_cell_1 = {4'h9, 4'h0, hexchar(cnt_s2[7:4])};
-    wire [15:0] cnt_cell_2 = {4'h9, 4'h0, hexchar(cnt_s2[11:8])};
-    wire [15:0] cnt_cell_3 = {4'h9, 4'h0, hexchar(cnt_s2[15:12])};
-    wire [31:0] cnt_word_01 = {cnt_cell_1, cnt_cell_0};   // 列2=最低位、列3=次低位
-    wire [31:0] cnt_word_23 = {cnt_cell_3, cnt_cell_2};   // 列4=次高位、列5=最高位
+    // 帧计数（灰字，4 位十六进制）：列2=[15:12] 列3=[11:8] 列4=[7:4] 列5=[3:0]
+    wire [15:0] cnt_h3 = {4'h9, 4'h0, hexchar(cnt_s2[15:12])};
+    wire [15:0] cnt_h2 = {4'h9, 4'h0, hexchar(cnt_s2[11:8])};
+    wire [15:0] cnt_l2 = {4'h9, 4'h0, hexchar(cnt_s2[7:4])};
+    wire [15:0] cnt_l1 = {4'h9, 4'h0, hexchar(cnt_s2[3:0])};
+    wire [31:0] cnt_word_hi = {cnt_h2, cnt_h3};   // 列2-3
+    wire [31:0] cnt_word_lo = {cnt_l1, cnt_l2};   // 列4-5
+    // PS2_CLK 下降沿计数（灰字）：列6=[15:12] 列7=[11:8] 列8=[7:4] 列9=[3:0]
+    wire [15:0] cc_h3 = {4'h9, 4'h0, hexchar(clkc_s2[15:12])};
+    wire [15:0] cc_h2 = {4'h9, 4'h0, hexchar(clkc_s2[11:8])};
+    wire [15:0] cc_l2 = {4'h9, 4'h0, hexchar(clkc_s2[7:4])};
+    wire [15:0] cc_l1 = {4'h9, 4'h0, hexchar(clkc_s2[3:0])};
+    wire [31:0] clkc_word_hi = {cc_h2, cc_h3};    // 列6-7
+    wire [31:0] clkc_word_lo = {cc_l1, cc_l2};    // 列8-9
 
-    // 填充完成后循环刷新诊断区三个字（双口 BRAM 与 VGA 读端口无冲突）
-    reg [1:0] echo_phase = 2'd0;
+    // 填充完成后循环刷新诊断区五个字（双口 BRAM 与 VGA 读端口无冲突）
+    reg [2:0] echo_phase = 3'd0;
     always @(posedge pclk) begin
-        if (rst) echo_phase <= 2'd0;
-        else if (fill_done) echo_phase <= (echo_phase == 2'd2) ? 2'd0 : echo_phase + 2'd1;
+        if (rst) echo_phase <= 3'd0;
+        else if (fill_done) echo_phase <= (echo_phase == 3'd4) ? 3'd0 : echo_phase + 3'd1;
     end
 
     wire        fill_we = !fill_done && !rst;
     wire        fb_we   = fill_we | (!rst && fill_done);
-    wire [10:0] fb_addr = fill_we ? fill_addr : {9'd0, echo_phase};
+    wire [10:0] fb_addr = fill_we ? fill_addr : {8'd0, echo_phase};
     wire [31:0] fb_din  = fill_we ? pattern_word :
-                          (echo_phase == 2'd0) ? key_word :
-                          (echo_phase == 2'd1) ? cnt_word_01 : cnt_word_23;
+                          (echo_phase == 3'd0) ? key_word :
+                          (echo_phase == 3'd1) ? cnt_word_hi :
+                          (echo_phase == 3'd2) ? cnt_word_lo :
+                          (echo_phase == 3'd3) ? clkc_word_hi : clkc_word_lo;
 
     // ---------------- VGA 控制器 ----------------
     VGA vga (
