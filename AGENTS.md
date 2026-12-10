@@ -90,7 +90,7 @@
 
 1. **当前电路源文件目录结构**（`riscv-cpu.srcs/sources_1/new/` 下）：
    - `RiscVCPU/` —— CPU 内核（非外设电路）
-     - `Nexys4DDRTop.v`（顶层模块，直接放此目录）
+     - `Nexys4DDRTop.v`（课程验收顶层）、`TetrisTop.v`（俄罗斯方块游戏顶层），均直接放此目录
      - `stages/` 五级流水段、`pipe_regs/` 流水寄存器、`alu/` 运算器件、`control/` 控制器、`regfile/` 寄存器堆、`forwarding/` 转发与冒险检测、`io/` 分频与数码管、`cores/` 各 CPU 变体封装
    - `peripherals/` —— **外设电路**（不属于 CPU 架构本身的电路统一放这里）
      - `mmio/` MMIO 寄存器组（已实现）

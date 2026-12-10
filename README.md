@@ -44,7 +44,8 @@ riscv-cpu/riscv-cpu.srcs/
     │   ├── EcallTest.mem                      # ecall 显示/停机测试
     │   └── SimpleSingleCycleRiscV.mem         # 单周期冒烟测试
     ├── RiscVCPU/                              # CPU 内核（顶层 + 各部件分类）
-    │   ├── Nexys4DDRTop.v                     # ★顶层模块
+    │   ├── Nexys4DDRTop.v                     # ★课程验收顶层（中断测试/基准程序）
+    │   ├── TetrisTop.v                        # ★俄罗斯方块游戏顶层（CPU+VGA+PS2，直接上板游玩）
     │   ├── stages/                            # 五级流水段：IF/ID/EX/MEM/WB
     │   ├── pipe_regs/                         # 流水线级间寄存器（IF2ID/ID2EX/EX2MEM/MEM2WB）
     │   ├── alu/                               # ALU 与运算码生成（ALU/OPGenerate）
@@ -218,6 +219,30 @@ riscv-cpu/riscv-cpu.srcs/
 
 - 测试台：`sim_1/new/PipeliningTestbench.sv`，逐周期打印 PC/IR/各段控制信号/中断事件，并自动模拟 Go 按键；
 - 可在 Vivado 中直接运行行为仿真，或使用 xvlog/xelab/xsim 命令行流程（源文件按 `RiscVCPU/` 目录树递归编译）。
+
+### 7.6 俄罗斯方块游戏顶层（TetrisTop）
+
+`RiscVCPU/TetrisTop.v` 集成了 CPU + VGA 字符帧缓冲（0xFFFF_1000 写窗口）+ PS/2 键盘 FIFO（KEY_DATA/KEY_STATUS），装载 `mem/game.mem`，**CPU 主频 2MHz（CPU_CLOCK_INTERVAL=25）**，可直接综合烧录上板游玩。
+
+**构建步骤**：Vivado 中把 **TetrisTop 设为顶层**（Nexys4DDRTop/VGAPSDemo 会自动禁用）→ Synthesis → Implementation → Generate Bitstream → 烧录。约束（CLK100 / VGA / PS2 引脚）已在 XDC 中启用。
+
+**基本操作**：
+
+| 按键 | 功能 |
+|---|---|
+| ← / →（方向键） | 左右移动当前方块 |
+| ↑ | 旋转 |
+| ↓ | 软降（加速下落） |
+| 空格 | 硬降（直接落底） |
+| P | 暂停 / 继续 |
+| R | 重开 |
+| ESC | 退出（GAME OVER 画面，按 R 重开） |
+
+**玩法**：标准俄罗斯方块——方块自动下落，填满整行即消除并计分（双行 300 分、四行 800 分），方块堆到顶部（顶出）游戏结束。屏幕显示棋盘、分数、行数、等级与状态；**SW[2:0]=111** 时数码管显示游戏计分（SEG7 寄存器），**SW[15]=1** 时 16 个 LED 归游戏控制；上电初始化完成时 LED 显示 **600D**。
+
+- `game.mem`：正式游戏镜像（硬件 RNG 随机出块）；`game_demo.mem`：演示镜像（固定 O 方块自动演示），把 TetrisTop 的 `.MEM_FILE` 改成 `../../mem/game_demo.mem` 即可；
+- 键盘请使用"保守 Boot 键盘"（实测 **CHERRY KC100** 可用，选型注意见 §8.1）；
+- 分步验证镜像（`diag_mmio/diag_vga/diag_key.mem` 逐个换 `.MEM_FILE` 烧录核对）的现象清单见 `software/tetris/README.md`。
 
 ## 8. 外设选型与上板提示
 

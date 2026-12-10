@@ -17,6 +17,8 @@ module BubblePipelineingRiscV #(
     input         IR3,
     input  [2:0]  DebugSel,
     input  [15:0] SW,
+    input         PS2_CLK,
+    input         PS2_DATA,
     output        W1,
     output        W2,
     output        W3,
@@ -29,7 +31,12 @@ module BubblePipelineingRiscV #(
     output [31:0] MDin,
     output [31:0] LedData,
     output        RegWrite,
-    output        MemWrite
+    output        MemWrite,
+    output        CPU_CLK,
+    output        FB_WE,
+    output [10:0] FB_ADDR,
+    output [3:0]  FB_BE,
+    output [31:0] FB_DIN
     );
 
     PipelineRiscVCore #(
@@ -41,9 +48,11 @@ module BubblePipelineingRiscV #(
         .MEM_FILE(MEM_FILE)
     ) pipeline (
         .CLK(CLK), .RST(RST), .Go(Go), .IR1(IR1), .IR2(IR2), .IR3(IR3),
-        .DebugSel(DebugSel), .SW(SW), .W1(W1), .W2(W2), .W3(W3), .LED(LED),
+        .DebugSel(DebugSel), .SW(SW), .PS2_CLK(PS2_CLK), .PS2_DATA(PS2_DATA),
+        .W1(W1), .W2(W2), .W3(W3), .LED(LED),
         .SEG(SEG), .AN(AN), .PC(PC), .IR(IR),
         .RDin(RDin), .MDin(MDin), .LedData(LedData),
-        .RegWrite(RegWrite), .MemWrite(MemWrite)
+        .RegWrite(RegWrite), .MemWrite(MemWrite),
+        .CPU_CLK(CPU_CLK), .FB_WE(FB_WE), .FB_ADDR(FB_ADDR), .FB_BE(FB_BE), .FB_DIN(FB_DIN)
     );
 endmodule

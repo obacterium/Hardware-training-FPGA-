@@ -1,10 +1,12 @@
 `timescale 1ns / 1ps
 //////////////////////////////////////////////////////////////////////////////////
-// MMIO：外设寄存器组（Stage 1，对应 INTERFACE.md 第 3 节）
+// MMIO：外设寄存器组（对应 INTERFACE.md 第 3 节）
 //   寄存器区 0xFFFF_0000 ~ 0xFFFF_0FFF（偏移见表），读为组合多路选择，
 //   写在 cpu_clock 上升沿、Go && MemWrite && 地址命中时生效（与数据 RAM 同拍）。
-//   Stage 1 寄存器：SYS_ID/SW_BTN(只读) LED/SEG7(只写) TICK_MS/CYCLES/RNG(只读)
-//   KEY_DATA/KEY_STATUS 为 Stage 2 占位（键 FIFO 接入后替换）。
+//   已实现：SYS_ID/SW_BTN(只读) LED/SEG7(只写) TICK_MS/CYCLES/RNG(只读)；
+//           KEY_DATA/KEY_STATUS 接硬件键 FIFO（KeyController + PS/2 接收器）。
+//   弹出语义（INTERFACE.md §5.3）：读 KEY_DATA（MEM 段 load 提交拍）弹出一个键码；
+//   读 KEY_STATUS 清除溢出标志。
 //////////////////////////////////////////////////////////////////////////////////
 
 module MMIO(
@@ -13,6 +15,7 @@ module MMIO(
     input         RST,           // 内核同步复位（rst_synced）
     input         Go,            // 运行使能（与 MEM 段 store 同拍门控）
     input         MemWrite,
+    input         MemRead,       // MEM 段 load（ex_en && exmem_mem_to_reg），用于 KEY_DATA 弹出时序
     input  [31:0] Address,       // MEM 段访存地址（ALU 结果）
     input  [31:0] WriteData,
     input  [15:0] SW,
@@ -22,6 +25,8 @@ module MMIO(
     input         BTNR,          // IR2
     input         BTNC,          // Go
     input  [15:0] Cycles,        // 内核周期计数器（total_cycles）
+    input         PS2_CLK,       // PS/2 键盘接口（接 KeyController）
+    input         PS2_DATA,
     output [31:0] ReadData,
     output [15:0] LED,           // LED 寄存器（交给顶层/内核做显示源选择）
     output [31:0] SEG7Reg        // 数码管寄存器（内核显示 mux 的 111 档）
@@ -61,6 +66,33 @@ module MMIO(
         else     lfsr <= {lfsr[30:0], lfsr[31] ^ lfsr[21] ^ lfsr[1] ^ lfsr[0]};
     end
 
+    // ---------- 键盘：PS/2 接收器 + 硬件 FIFO（INTERFACE.md §5） ----------
+    wire [7:0] key_fifo_data;
+    wire [4:0] key_fifo_count;
+    wire       key_fifo_empty, key_fifo_full, key_fifo_overflow;
+    // 弹出/清溢出事件（cpu_clock 域宽脉冲，同步到 CLK 域驱动 FIFO 控制端）
+    wire key_pop_ev  = Go && MemRead && mmio_sel && (offset == 10'h018);
+    wire key_ovf_ev  = Go && MemRead && mmio_sel && (offset == 10'h01C);
+    reg  key_pop_r = 1'b0, key_ovf_clr_r = 1'b0;
+    always @(posedge CLK) begin
+        if (RST) begin
+            key_pop_r     <= 1'b0;
+            key_ovf_clr_r <= 1'b0;
+        end else begin
+            key_pop_r     <= key_pop_ev;
+            key_ovf_clr_r <= key_ovf_ev;
+        end
+    end
+    KeyController key_ctrl (
+        .CLK(CLK), .RST(RST),
+        .PS2_CLK(PS2_CLK), .PS2_DATA(PS2_DATA),
+        .scancode(), .scancode_valid(),
+        .fifo_data(key_fifo_data), .fifo_count(key_fifo_count),
+        .fifo_empty(key_fifo_empty), .fifo_full(key_fifo_full),
+        .fifo_overflow(key_fifo_overflow),
+        .fifo_pop(key_pop_r), .overflow_clr(key_ovf_clr_r)
+    );
+
     // ---------- 写译码（与 MEM 段 store 同时序） ----------
     always @(posedge cpu_clock) begin
         if (RST) begin
@@ -85,8 +117,9 @@ module MMIO(
             8'h0C: read_mux = 32'b0;                // SEG7（只写，读回 0）
             8'h10: read_mux = tick_ms;              // TICK_MS
             8'h14: read_mux = cycles;               // CYCLES
-            8'h18: read_mux = 32'b0;                // KEY_DATA（Stage 2 接键 FIFO）
-            8'h1C: read_mux = 32'h0000_0001;        // KEY_STATUS：空=1（Stage 2 前恒空）
+            8'h18: read_mux = key_fifo_empty ? 32'b0 : {24'b0, key_fifo_data};   // KEY_DATA（弹出）
+            8'h1C: read_mux = {16'b0, 3'b0, key_fifo_count, 5'b0,
+                               key_fifo_overflow, key_fifo_full, key_fifo_empty};  // KEY_STATUS
             8'h20: read_mux = lfsr;                 // RNG
             8'h24: read_mux = 32'b0;                // INT_CTRL（预留）
             default: read_mux = 32'b0;

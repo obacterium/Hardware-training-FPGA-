@@ -31,6 +31,8 @@ module PipelineRiscVCore #(
     input         IR3,
     input  [2:0]  DebugSel,
     input  [15:0] SW,             // 拨码开关（SW_BTN 寄存器 + LED 显示源选择 SW[15]）
+    input         PS2_CLK,        // PS/2 键盘（接 MMIO 的 KeyController）
+    input         PS2_DATA,
     output        W1,
     output        W2,
     output        W3,
@@ -43,7 +45,13 @@ module PipelineRiscVCore #(
     output [31:0] MDin,
     output [31:0] LedData,
     output        RegWrite,
-    output        MemWrite
+    output        MemWrite,
+    // ---- 帧缓冲写通道（接顶层 VGA 控制器 A 口，INTERFACE.md §4） ----
+    output        CPU_CLK,        // cpu_clock（帧缓冲 A 口写时钟）
+    output        FB_WE,          // 写使能（MEM 段 store 命中 0xFFFF_1xxx）
+    output [10:0] FB_ADDR,        // 字地址 0..1199 = 字节地址[12:2]
+    output [3:0]  FB_BE,          // 字节使能（sw=1111, sh=0011/1100, sb=0001<<offset）
+    output [31:0] FB_DIN
     );
 
     wire cpu_clock;
@@ -269,13 +277,30 @@ module PipelineRiscVCore #(
         .ReadData(mem_read_data)
     );
 
-    // ================= MMIO 外设寄存器组（Stage 1，INTERFACE.md §3） =================
+    // ================= 帧缓冲写通道（0xFFFF_1000~0xFFFF_1FFF，与寄存器区互斥） =================
+    // 软件 README：显存译码应与寄存器区互斥；sw/sh/sb 字节使能在此生成（INTERFACE.md §4.3）
+    wire        fb_sel    = (exmem_alu_result[31:16] == 16'hFFFF) && (exmem_alu_result[15:12] == 4'h1);
+    wire [1:0]  fb_offset = exmem_alu_result[1:0];
+    wire [2:0]  fb_funct3 = exmem_ir[14:12];
+    wire [3:0]  fb_be =
+        (fb_funct3 == 3'b010) ? 4'b1111 :                                   // sw
+        (fb_funct3 == 3'b001) ? (fb_offset[1] ? 4'b1100 : 4'b0011) :        // sh
+                                (4'b0001 << fb_offset);                     // sb
+    assign CPU_CLK  = cpu_clock;
+    assign FB_WE    = ex_en && exmem_mem_write && fb_sel;
+    assign FB_ADDR  = exmem_alu_result[12:2];
+    assign FB_BE    = fb_be;
+    assign FB_DIN   = exmem_write_data;
+
+    // ================= MMIO 外设寄存器组（INTERFACE.md §3/§5，含硬件键 FIFO） =================
+    wire mem_read_active = ex_en && exmem_mem_to_reg;
     MMIO mmio_periph (
         .CLK(CLK), .cpu_clock(cpu_clock), .RST(rst_synced),
-        .Go(ex_en), .MemWrite(exmem_mem_write),
+        .Go(ex_en), .MemWrite(exmem_mem_write), .MemRead(mem_read_active),
         .Address(exmem_alu_result), .WriteData(exmem_write_data),
         .SW(SW), .BTNU(RST), .BTND(IR3), .BTNL(IR1), .BTNR(IR2), .BTNC(go_s2),
         .Cycles(total_cycles),
+        .PS2_CLK(PS2_CLK), .PS2_DATA(PS2_DATA),
         .ReadData(mmio_read_data), .LED(mmio_led), .SEG7Reg(mmio_seg7)
     );
 
@@ -408,6 +433,8 @@ module IdealPipelineRiscV #(
     input         IR3,
     input  [2:0]  DebugSel,
     input  [15:0] SW,
+    input         PS2_CLK,
+    input         PS2_DATA,
     output        W1,
     output        W2,
     output        W3,
@@ -420,7 +447,12 @@ module IdealPipelineRiscV #(
     output [31:0] MDin,
     output [31:0] LedData,
     output        RegWrite,
-    output        MemWrite
+    output        MemWrite,
+    output        CPU_CLK,
+    output        FB_WE,
+    output [10:0] FB_ADDR,
+    output [3:0]  FB_BE,
+    output [31:0] FB_DIN
     );
 
     PipelineRiscVCore #(
@@ -432,9 +464,11 @@ module IdealPipelineRiscV #(
         .MEM_FILE(MEM_FILE)
     ) core (
         .CLK(CLK), .RST(RST), .Go(Go), .IR1(IR1), .IR2(IR2), .IR3(IR3),
-        .DebugSel(DebugSel), .SW(SW), .W1(W1), .W2(W2), .W3(W3), .LED(LED),
+        .DebugSel(DebugSel), .SW(SW), .PS2_CLK(PS2_CLK), .PS2_DATA(PS2_DATA),
+        .W1(W1), .W2(W2), .W3(W3), .LED(LED),
         .SEG(SEG), .AN(AN), .PC(PC), .IR(IR),
         .RDin(RDin), .MDin(MDin), .LedData(LedData),
-        .RegWrite(RegWrite), .MemWrite(MemWrite)
+        .RegWrite(RegWrite), .MemWrite(MemWrite),
+        .CPU_CLK(CPU_CLK), .FB_WE(FB_WE), .FB_ADDR(FB_ADDR), .FB_BE(FB_BE), .FB_DIN(FB_DIN)
     );
 endmodule
