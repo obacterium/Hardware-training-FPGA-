@@ -70,19 +70,27 @@ module MMIO(
     wire [7:0] key_fifo_data;
     wire [4:0] key_fifo_count;
     wire       key_fifo_empty, key_fifo_full, key_fifo_overflow;
-    // 弹出/清溢出事件（cpu_clock 域宽脉冲，同步到 CLK 域驱动 FIFO 控制端）
+    // 弹出/清溢出事件（cpu_clock 域电平）→ 同步进 CLK 域并在“事件结束沿”产生单 CLK 脉冲。
+    // 关键时序（INTERFACE.md §5.3）：LW 在 MEM 段结束沿才锁存读数据，弹出必须晚于该沿，
+    // 否则读到的永远是“被弹出项之后的下一个码”（E0 前缀被弹掉、方向码丢失 → 键盘无反应）。
+    // 结束沿脉冲保证：读到的队首 == 弹出的条目，且一次 LW 恰好弹一个。
     wire key_pop_ev  = Go && MemRead && mmio_sel && (offset == 10'h018);
     wire key_ovf_ev  = Go && MemRead && mmio_sel && (offset == 10'h01C);
-    reg  key_pop_r = 1'b0, key_ovf_clr_r = 1'b0;
+    reg key_ev_s1 = 1'b0, key_ev_s2 = 1'b0;
+    reg ovf_ev_s1 = 1'b0, ovf_ev_s2 = 1'b0;
     always @(posedge CLK) begin
         if (RST) begin
-            key_pop_r     <= 1'b0;
-            key_ovf_clr_r <= 1'b0;
+            key_ev_s1 <= 1'b0; key_ev_s2 <= 1'b0;
+            ovf_ev_s1 <= 1'b0; ovf_ev_s2 <= 1'b0;
         end else begin
-            key_pop_r     <= key_pop_ev;
-            key_ovf_clr_r <= key_ovf_ev;
+            key_ev_s1 <= key_pop_ev;
+            key_ev_s2 <= key_ev_s1;
+            ovf_ev_s1 <= key_ovf_ev;
+            ovf_ev_s2 <= ovf_ev_s1;
         end
     end
+    wire key_pop_pulse = key_ev_s2 & ~key_ev_s1;   // 读事件结束沿（LW 已锁存队首之后）
+    wire key_ovf_pulse = ovf_ev_s2 & ~ovf_ev_s1;
     KeyController key_ctrl (
         .CLK(CLK), .RST(RST),
         .PS2_CLK(PS2_CLK), .PS2_DATA(PS2_DATA),
@@ -90,7 +98,7 @@ module MMIO(
         .fifo_data(key_fifo_data), .fifo_count(key_fifo_count),
         .fifo_empty(key_fifo_empty), .fifo_full(key_fifo_full),
         .fifo_overflow(key_fifo_overflow),
-        .fifo_pop(key_pop_r), .overflow_clr(key_ovf_clr_r)
+        .fifo_pop(key_pop_pulse), .overflow_clr(key_ovf_pulse)
     );
 
     // ---------- 写译码（与 MEM 段 store 同时序） ----------

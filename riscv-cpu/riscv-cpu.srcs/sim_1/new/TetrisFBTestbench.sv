@@ -6,7 +6,9 @@
 //     1. 内核 FB_WE/FB_ADDR/FB_BE/FB_DIN 写通道：基址相减、字节使能、写时序；
 //     2. game.mem 上电初始化（LED=600D）与首帧渲染；
 //     3. 回归锚点：标题 "FALLING BLOCKS" 必须落在 word 43（row 1, col 6）
-//        ——即 0xFFFF_10AC 的字索引 43，而非漏减基址时的 1067。
+//        ——即 0xFFFF_10AC 的字索引 43，而非漏减基址时的 1067；
+//     4. 键盘路径：位脉冲发送 E0+6B（左方向键）→ 游戏方块左移（game_x 3→2），
+//        并校验"一次 KEY_DATA 读只弹一个码"（FIFO 不被过量弹出）。
 //
 //   运行时长：约 1.3M CPU 周期（50MHz 仿真下数分钟），请耐心等待。
 //   注意：MEMFILE 为绝对路径，工程移动后请同步修改（同 PipeliningTestbench 约定）。
@@ -18,6 +20,7 @@ module TetrisFBTestbench;
     reg clk = 1'b0; always #5 clk = ~clk;    // 100MHz
     reg rst = 1'b1;
     reg [15:0] sw = 16'h8127;   // SW[15]=1（LED 归游戏）、SW[2:0]=111（SEG7 寄存器）
+    reg ps2_clk = 1'b1, ps2_data = 1'b1;   // PS/2 线（tb 位脉冲驱动）
     wire cpu_clk, fb_we;
     wire [10:0] fb_addr;
     wire [3:0]  fb_be;
@@ -29,7 +32,7 @@ module TetrisFBTestbench;
         .POR_CYCLES(200), .MEM_FILE(MEMFILE)
     ) dut (
         .CLK(clk), .RST(rst), .Go(1'b0), .IR1(1'b0), .IR2(1'b0), .IR3(1'b0),
-        .DebugSel(sw[2:0]), .SW(sw), .PS2_CLK(1'b1), .PS2_DATA(1'b1),
+        .DebugSel(sw[2:0]), .SW(sw), .PS2_CLK(ps2_clk), .PS2_DATA(ps2_data),
         .W1(), .W2(), .W3(), .LED(led),
         .SEG(), .AN(), .PC(), .IR(), .RDin(), .MDin(), .LedData(),
         .RegWrite(), .MemWrite(),
@@ -46,6 +49,40 @@ module TetrisFBTestbench;
 
     integer fb_writes = 0;
     always @(posedge cpu_clk) if (fb_we) fb_writes <= fb_writes + 1;
+
+    // 诊断：MMIO 键盘读监视（cpu_clock 域，记录轮询读到的值）
+    integer status_reads = 0, data_reads = 0;
+    reg [31:0] last_key_data = 32'hDEADBEEF;
+    always @(posedge cpu_clk) begin
+        if (dut.pipeline.mmio_periph.MemRead &&
+            dut.pipeline.mmio_periph.Address == 32'hFFFF0018) begin
+            data_reads = data_reads + 1;
+            last_key_data = dut.pipeline.mmio_periph.ReadData;
+        end
+        if (dut.pipeline.mmio_periph.MemRead &&
+            dut.pipeline.mmio_periph.Address == 32'hFFFF001C)
+            status_reads = status_reads + 1;
+    end
+
+    // ---------- PS/2 位脉冲发送（与 PS2Testbench 相同的帧格式） ----------
+    // 帧：起始0 + 8bit 数据(LSB先发) + 奇校验 + 停止1；数据在 CLK 高电平期间稳定，
+    // 接收端在下降沿采样。半周期 20us（约 25kHz，与真实键盘速率同量级）。
+    task automatic send_ps2(input [7:0] code);
+        integer b;
+        reg [8:0] par;
+        begin
+            par = code;
+            par[8] = ~(^code);            // 奇校验：{D7..D0, parity} 中 1 的个数为奇
+            ps2_data = 1'b0;              // 起始位
+            #20000; ps2_clk = 1'b0; #20000; ps2_clk = 1'b1; #20000;
+            for (b = 0; b < 9; b = b + 1) begin   // 8 数据位 + 校验位
+                ps2_data = par[b];
+                #20000; ps2_clk = 1'b0; #20000; ps2_clk = 1'b1; #20000;
+            end
+            ps2_data = 1'b1;              // 停止位
+            #20000; ps2_clk = 1'b0; #20000; ps2_clk = 1'b1; #20000;
+        end
+    endtask
 
     integer failures = 0;
     task fail(input string msg);
@@ -84,10 +121,18 @@ module TetrisFBTestbench;
         join
         if (failures == 0) $display("  init OK: LED=600D, fb_writes=%0d", fb_writes);
 
-        // 2) 等首帧渲染（tick 过 16ms 帧边界）
+        // 2) 键盘路径：发送 E0 + 6B（左方向键 make 码），游戏应把方块左移一格（game_x 3→2）
+        send_ps2(8'hE0);
+        send_ps2(8'h6B);
+        #100000;
+        $display("  diag after send: fifo_count=%0d recv_code=%02h",
+                 dut.pipeline.mmio_periph.key_fifo_count,
+                 dut.pipeline.mmio_periph.key_ctrl.code);
+
+        // 3) 等首帧渲染（tick 过 16ms 帧边界，游戏轮询键盘）
         repeat (1300000) @(posedge dut.pipeline.cpu_clock);
 
-        // 3) 回归锚点：标题在 word 43（row1 col6）
+        // 4) 回归锚点：标题在 word 43（row1 col6）
         read_word(11'd43, got);
         if (got !== 32'h10411046) begin
             fail("title word43 expected 10411046 (F A)");
@@ -105,8 +150,30 @@ module TetrisFBTestbench;
             $display("    got %08h", got);
         end
 
-        // 4) 结果
-        if (failures == 0) $display("PASS: Tetris framebuffer write path and first frame");
+        // 5) 键盘响应：game_x（RAM 偏移 72）应从 3 变 2；FIFO 应已排空（一次 LW 只弹一个）
+        $display("  mmio: status_reads=%0d data_reads=%0d last_key_data=%08h",
+                 status_reads, data_reads, last_key_data);
+        $display("  state: mode=%0d piece=%0d rot=%0d x=%0d y=%0d",
+                 dut.pipeline.memory_access.data_memory[64],
+                 dut.pipeline.memory_access.data_memory[70],
+                 dut.pipeline.memory_access.data_memory[71],
+                 dut.pipeline.memory_access.data_memory[72],
+                 dut.pipeline.memory_access.data_memory[73]);
+        for (i = 80; i < 88; i = i + 1)
+            $display("  keys ram[%0d]=%08h", i, dut.pipeline.memory_access.data_memory[i]);
+        if (dut.pipeline.memory_access.data_memory[72] !== 32'd2) begin
+            fail("LEFT key did not move piece (game_x)");
+            $display("    game_x=%0d fifo_count=%0d",
+                     dut.pipeline.memory_access.data_memory[72],
+                     dut.pipeline.mmio_periph.key_fifo_count);
+        end else begin
+            $display("  key OK: game_x=%0d fifo_count=%0d",
+                     dut.pipeline.memory_access.data_memory[72],
+                     dut.pipeline.mmio_periph.key_fifo_count);
+        end
+
+        // 6) 结果
+        if (failures == 0) $display("PASS: Tetris framebuffer write path, first frame and keyboard path");
         else $display("FAIL: %0d check(s) failed. Full dump:", failures);
         if (failures != 0) begin
             for (i = 0; i < 1200; i = i + 1) begin
