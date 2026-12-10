@@ -286,11 +286,16 @@ module PipelineRiscVCore #(
         (fb_funct3 == 3'b010) ? 4'b1111 :                                   // sw
         (fb_funct3 == 3'b001) ? (fb_offset[1] ? 4'b1100 : 4'b0011) :        // sh
                                 (4'b0001 << fb_offset);                     // sb
+    // 字索引必须减去帧缓冲基址（0xFFFF_1000）：此前直接取 Address[12:2]，
+    // 导致所有写入偏移 +0x1000 字节（+1024 字）——文字落到屏幕右下、高位内容越界丢失。
+    wire [31:0] fb_byte_off = exmem_alu_result - 32'hFFFF_1000;
     assign CPU_CLK  = cpu_clock;
     assign FB_WE    = ex_en && exmem_mem_write && fb_sel;
-    assign FB_ADDR  = exmem_alu_result[12:2];
+    assign FB_ADDR  = fb_byte_off[12:2];
     assign FB_BE    = fb_be;
-    assign FB_DIN   = exmem_write_data;
+    // sh 写奇半字位置时把半字复制到高 16 位（与 MEM 段 store_word 的对齐约定一致）
+    assign FB_DIN   = (fb_funct3 == 3'b001 && fb_offset[1]) ?
+                      {exmem_write_data[15:0], 16'b0} : exmem_write_data;
 
     // ================= MMIO 外设寄存器组（INTERFACE.md §3/§5，含硬件键 FIFO） =================
     wire mem_read_active = ex_en && exmem_mem_to_reg;
