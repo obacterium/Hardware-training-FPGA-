@@ -13,7 +13,13 @@
 //     * 帧缓冲窗口 0xFFFF_1000~0xFFFF_1FFF 与 MMIO 寄存器区（0xFFFF_0000~0xFFFF_0FFF）互斥译码；
 //     * 键盘经板载 PIC24 的 PS/2 仿真接口输入，请使用"保守 Boot 键盘"（如 CHERRY KC100，
 //       选型注意见 README §8.1）；
-//     * SW[2:0]=111 数码管显示 MMIO SEG7 寄存器（分数/等级）；SW[15]=1 时 LED 归游戏控制。
+//     * SW[2:0]=111 数码管显示 MMIO SEG7 寄存器（分数/等级）；SW[15]=1 时 LED 归游戏控制；
+//     * 键盘活动监视器（硬件层）：屏幕左上角第 1 行显示进入 FPGA 的原始 PS/2 数据，
+//       用于区分键盘问题发生在硬件（码没进 FPGA）还是软件（码进了但游戏驱动未处理）：
+//         列0-1 最新扫描码（白字，2 位十六进制）
+//         列2-5 校验通过的帧计数（灰字，4 位十六进制；BAT 0xAA 为一帧）
+//         列6-9 PS2_CLK 下降沿计数（灰字，4 位十六进制；每帧 11 个下降沿）
+//       （游戏自身不使用第 1 行，监视器持续刷新覆盖，不影响游戏画面。）
 //////////////////////////////////////////////////////////////////////////////////
 
 module TetrisTop(
@@ -76,10 +82,95 @@ module TetrisTop(
         .CPU_CLK(cpu_clk), .FB_WE(fb_we), .FB_ADDR(fb_addr), .FB_BE(fb_be), .FB_DIN(fb_din)
     );
 
-    // ---------- VGA 字符控制器（帧缓冲 A 口接 CPU 写通道） ----------
+    // ---------- 键盘活动监视器（硬件层诊断，左上角覆盖显示） ----------
+    // 短复位（1ms）：避免"枚举快的键盘 BAT 落在长复位窗内被吞"（同 VGAPSDemo 教训）
+    reg [16:0] mon_rx_por = 17'd0;
+    always @(posedge CLK100) begin
+        if (mon_rx_por < 17'd100_000) mon_rx_por <= mon_rx_por + 17'd1;
+    end
+    wire mon_rx_rst = (mon_rx_por < 17'd100_000);
+
+    wire [7:0] mon_code;
+    wire       mon_valid;
+    PS2Receiver mon_rx (
+        .CLK(CLK100), .RST(mon_rx_rst),
+        .PS2_CLK(PS2_CLK), .PS2_DATA(PS2_DATA),
+        .scancode(mon_code), .valid(mon_valid)
+    );
+
+    // 帧计数（校验通过）与 PS2_CLK 下降沿计数（CLK100 域）
+    reg [15:0] mon_frames = 16'd0;
+    always @(posedge CLK100) begin
+        if (mon_rx_rst) mon_frames <= 16'd0;
+        else if (mon_valid) mon_frames <= mon_frames + 16'd1;
+    end
+    reg        mon_clk_s1 = 1'b1, mon_clk_s2 = 1'b1, mon_clk_s2_d = 1'b1;
+    reg [15:0] mon_edges = 16'd0;
+    always @(posedge CLK100) begin
+        mon_clk_s1 <= PS2_CLK;
+        mon_clk_s2 <= mon_clk_s1;
+        mon_clk_s2_d <= mon_clk_s2;
+        if (mon_rx_rst) mon_edges <= 16'd0;
+        else if (mon_clk_s2_d & ~mon_clk_s2) mon_edges <= mon_edges + 16'd1;
+    end
+
+    // 同步到 pclk 域（显示用）
+    reg [7:0]  mon_code_s1 = 8'd0, mon_code_s2 = 8'd0;
+    reg [15:0] mon_frm_s1 = 16'd0, mon_frm_s2 = 16'd0;
+    reg [15:0] mon_edg_s1 = 16'd0, mon_edg_s2 = 16'd0;
+    always @(posedge pclk) begin
+        mon_code_s1 <= mon_code;
+        mon_code_s2 <= mon_code_s1;
+        mon_frm_s1  <= mon_frames;
+        mon_frm_s2  <= mon_frm_s1;
+        mon_edg_s1  <= mon_edges;
+        mon_edg_s2  <= mon_edg_s1;
+    end
+
+    function [7:0] mon_hex(input [3:0] d);
+    begin
+        mon_hex = (d < 4'd10) ? (8'h30 + d) : (8'h41 + d - 4'd10);
+    end
+    endfunction
+
+    // 列0-1：最新扫描码（白字）；列2-5：帧计数（灰）；列6-9：边沿计数（灰）
+    wire [15:0] m_code_hi = {4'h1, 4'h0, mon_hex(mon_code_s2[7:4])};
+    wire [15:0] m_code_lo = {4'h1, 4'h0, mon_hex(mon_code_s2[3:0])};
+    wire [31:0] m_word0   = {m_code_lo, m_code_hi};
+    wire [15:0] m_frm_h3 = {4'h9, 4'h0, mon_hex(mon_frm_s2[15:12])};
+    wire [15:0] m_frm_h2 = {4'h9, 4'h0, mon_hex(mon_frm_s2[11:8])};
+    wire [15:0] m_frm_l2 = {4'h9, 4'h0, mon_hex(mon_frm_s2[7:4])};
+    wire [15:0] m_frm_l1 = {4'h9, 4'h0, mon_hex(mon_frm_s2[3:0])};
+    wire [31:0] m_word1  = {m_frm_h2, m_frm_h3};   // 列2-3
+    wire [31:0] m_word2  = {m_frm_l1, m_frm_l2};   // 列4-5
+    wire [15:0] m_edg_h3 = {4'h9, 4'h0, mon_hex(mon_edg_s2[15:12])};
+    wire [15:0] m_edg_h2 = {4'h9, 4'h0, mon_hex(mon_edg_s2[11:8])};
+    wire [15:0] m_edg_l2 = {4'h9, 4'h0, mon_hex(mon_edg_s2[7:4])};
+    wire [15:0] m_edg_l1 = {4'h9, 4'h0, mon_hex(mon_edg_s2[3:0])};
+    wire [31:0] m_word3  = {m_edg_h2, m_edg_h3};   // 列6-7
+    wire [31:0] m_word4  = {m_edg_l1, m_edg_l2};   // 列8-9
+
+    // 循环刷新第 1 行的 5 个字（字地址 0-4）；CPU 帧缓冲写入时暂停，优先级归 CPU
+    reg [2:0] mon_phase = 3'd0;
+    always @(posedge pclk) begin
+        if (vga_rst) mon_phase <= 3'd0;
+        else if (!fb_we) mon_phase <= (mon_phase == 3'd4) ? 3'd0 : mon_phase + 3'd1;
+    end
+    wire        mon_we   = !vga_rst && !fb_we;
+    wire [10:0] mon_addr = {8'd0, mon_phase};
+    wire [31:0] mon_din  = (mon_phase == 3'd0) ? m_word0 :
+                           (mon_phase == 3'd1) ? m_word1 :
+                           (mon_phase == 3'd2) ? m_word2 :
+                           (mon_phase == 3'd3) ? m_word3 : m_word4;
+
+    // ---------- VGA 字符控制器（帧缓冲 A 口：CPU 写入优先，监视器持续刷新） ----------
+    wire        fb_a_we   = fb_we | mon_we;
+    wire [10:0] fb_a_addr = fb_we ? fb_addr : mon_addr;
+    wire [3:0]  fb_a_be   = fb_we ? fb_be : 4'b1111;
+    wire [31:0] fb_a_din  = fb_we ? fb_din : mon_din;
     VGA vga (
         .pclk(pclk), .RST(vga_rst),
-        .clk_a(cpu_clk), .we_a(fb_we), .be_a(fb_be), .addr_a(fb_addr), .din_a(fb_din),
+        .clk_a(cpu_clk), .we_a(fb_a_we), .be_a(fb_a_be), .addr_a(fb_a_addr), .din_a(fb_a_din),
         .VGA_R(VGA_R), .VGA_G(VGA_G), .VGA_B(VGA_B),
         .VGA_HS(VGA_HS), .VGA_VS(VGA_VS)
     );
