@@ -277,9 +277,12 @@ module PipelineRiscVCore #(
         .ReadData(mem_read_data)
     );
 
-    // ================= 帧缓冲写通道（0xFFFF_1000~0xFFFF_1FFF，与寄存器区互斥） =================
-    // 软件 README：显存译码应与寄存器区互斥；sw/sh/sb 字节使能在此生成（INTERFACE.md §4.3）
-    wire        fb_sel    = (exmem_alu_result[31:16] == 16'hFFFF) && (exmem_alu_result[15:12] == 4'h1);
+    // ================= 帧缓冲写通道（0xFFFF_1000~0xFFFF_2FFF，与寄存器区互斥） =================
+    // 软件 README：显存译码应与寄存器区互斥；sw/sh/sb 字节使能在此生成（INTERFACE.md §4.3）。
+    // 译码窗口 [15:12]∈{1,2}：帧缓冲声明范围 0xFFFF_1000~0xFFFF_22BF；
+    // 此前只认 0xFFFF_1xxx，屏幕第 25 行及以下（0xFFFF_2000+）不可写（排查发现，已修）。
+    wire        fb_sel    = (exmem_alu_result[31:16] == 16'hFFFF) &&
+                            (exmem_alu_result[15:12] == 4'h1 || exmem_alu_result[15:12] == 4'h2);
     wire [1:0]  fb_offset = exmem_alu_result[1:0];
     wire [2:0]  fb_funct3 = exmem_ir[14:12];
     wire [3:0]  fb_be =

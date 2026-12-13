@@ -37,6 +37,7 @@ riscv-cpu/riscv-cpu.srcs/
 ├── sim_1/new/VGATestbench.sv                  # VGA 外设链验证测试台（时序/帧缓冲/字库/调色板/全链路）
 ├── sim_1/new/PS2Testbench.sv                  # PS/2 接收器 + 键盘 FIFO 验证测试台
 ├── sim_1/new/TetrisFBTestbench.sv             # 游戏帧缓冲写通道集成回归（CPU+CharFB+game.mem，标题坐标锚点）
+├── sim_1/new/TetrisPlayTestbench.sv           # 游戏场景化排查测试台（模拟键盘输入+屏幕文本帧 dump，见 delivery/游戏上板排查报告.md）
 └── sources_1/new/
     ├── mem/                                   # 测试程序（.mem）
     │   ├── InterruptTest_fixed.mem            # ★当前顶层使用：补丁版单级中断测试
@@ -220,6 +221,7 @@ riscv-cpu/riscv-cpu.srcs/
 
 - 测试台：`sim_1/new/PipeliningTestbench.sv`，逐周期打印 PC/IR/各段控制信号/中断事件，并自动模拟 Go 按键；
 - 游戏相关：`sim_1/new/TetrisFBTestbench.sv`（帧缓冲写通道 + 首帧渲染回归，锚点校验标题 "FALLING BLOCKS" 落在 row1 col6；运行约 1.3M 周期，需数分钟）；
+- 游戏场景排查：`sim_1/new/TetrisPlayTestbench.sv`（模拟键盘输入 + 逐帧文本 dump 屏幕，排查结论见 `software/tetris/delivery/游戏上板排查报告.md`）；
 - 可在 Vivado 中直接运行行为仿真，或使用 xvlog/xelab/xsim 命令行流程（源文件按 `RiscVCPU/` 目录树递归编译）。
 
 ### 7.6 俄罗斯方块游戏顶层（TetrisTop）

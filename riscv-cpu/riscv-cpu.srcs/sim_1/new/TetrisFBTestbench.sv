@@ -143,10 +143,11 @@ module TetrisFBTestbench;
             fail("title word49 expected 1053104B (K S)");
             $display("    got %08h", got);
         end
-        // 低位区域不应有内容（漏减基址时标题会落到 word 1067+）
+        // 低位区域不应有标题内容（漏减基址时标题会落到 word 1067+）；
+        // 译码窗口修复后 fb_clear 会覆盖全屏，word 1067 应为清屏空格对 0x00200020
         read_word(11'd1067, got);
-        if (got !== 32'h00000000) begin
-            fail("word1067 should be empty (base-offset regression)");
+        if ((got & 32'h0000FFFF) == 32'h00001046) begin
+            fail("word1067 contains title F (base-offset regression)");
             $display("    got %08h", got);
         end
 
