@@ -3,6 +3,7 @@
 // BoardLogger —— 板级运行日志器（UART 115200 8N1 回传，纯旁路监听，不改游戏软件）
 //
 //   记录格式（ASCII 行，供 PC 串口工具保存为文本后分析）：
+//     B <ts16>             上电横幅（复位释放后立即发送一次，验证串口链路）
 //     K <ts16> <code8>     每收到一个 PS/2 帧（ts = 上电毫秒数，十六进制）
 //     R <ts16> <byte8>     游戏每弹出（读 KEY_DATA）一个键码
 //     T <ts32>             每秒心跳（含 32 位毫秒计数）
@@ -44,37 +45,39 @@ module BoardLogger(
     end
 
     // ---------- 事件行构建（一次性入队） ----------
-    // ev_kind: 0=无, 1=K 行(11B), 2=R 行(11B), 3=T 行(12B)
-    reg [1:0]  ev_kind = 2'd0;
+    // ev_kind: 0=无, 1=K 行(11B), 2=R 行(11B), 3=T 行(12B), 4=B 行(8B)
+    reg [2:0]  ev_kind = 3'd0;
     reg [15:0] ev_ts   = 16'd0;
     reg [7:0]  ev_byte = 8'd0;
 
     wire heartbeat = (prescale == 17'd99_999) && (hb_cnt == 10'd999);   // 每 1000ms 一次
     // 事件标志（置位/清除统一在下方的单一 always 块内，保证综合单驱动）
     reg ps2_valid_r = 1'b0, pop_valid_r = 1'b0, hb_r = 1'b0;
+    reg boot_r = 1'b0;   // 上电横幅（复位释放后置位一次）
     reg [7:0] ps2_code_r = 8'd0, pop_byte_r = 8'd0;
     reg [15:0] ps2_ts_r = 16'd0, pop_ts_r = 16'd0;
 
     reg [3:0] ev_len;
     always @(*) begin
         case (ev_kind)
-            2'd1:    ev_len = 4'd11;
-            2'd2:    ev_len = 4'd11;
-            2'd3:    ev_len = 4'd12;
+            3'd1:    ev_len = 4'd11;
+            3'd2:    ev_len = 4'd11;
+            3'd3:    ev_len = 4'd12;
+            3'd4:    ev_len = 4'd8;    // B 行：'B' + 空格 + ts4hex + CR LF
             default: ev_len = 4'd0;
         endcase
     end
 
     // 行字节生成：按 (ev_kind, k) 组合生成第 k 个字节
-    function [7:0] log_byte(input [1:0] kind, input [3:0] k);
+    function [7:0] log_byte(input [2:0] kind, input [3:0] k);
         reg [3:0] nib;
         reg [7:0] b;
         begin
             b = 8'h20;   // 默认空格
             case (kind)
-                2'd1, 2'd2: begin   // K/R 行：'K'/'R' + 空格 + ts4hex + 空格 + byte2hex + CR LF
+                3'd1, 3'd2: begin   // K/R 行：'K'/'R' + 空格 + ts4hex + 空格 + byte2hex + CR LF
                     case (k)
-                        4'd0:    b = (kind == 2'd1) ? "K" : "R";
+                        4'd0:    b = (kind == 3'd1) ? "K" : "R";
                         4'd1:    b = 8'h20;
                         4'd2:    begin nib = ev_ts[15:12]; b = nib_hex(nib); end
                         4'd3:    begin nib = ev_ts[11:8];  b = nib_hex(nib); end
@@ -88,7 +91,7 @@ module BoardLogger(
                         default: b = 8'h0A;
                     endcase
                 end
-                2'd3: begin   // T 行：'T' + 空格 + ms32 8hex + CR LF
+                3'd3: begin   // T 行：'T' + 空格 + ms32 8hex + CR LF
                     case (k)
                         4'd0:    b = "T";
                         4'd1:    b = 8'h20;
@@ -102,6 +105,19 @@ module BoardLogger(
                         4'd9:    begin nib = ms32[3:0];   b = nib_hex(nib); end
                         4'd10:   b = 8'h0D;
                         4'd11:   b = 8'h0A;
+                        default: b = 8'h0A;
+                    endcase
+                end
+                3'd4: begin   // B 行：'B' + 空格 + ts4hex + CR LF
+                    case (k)
+                        4'd0:    b = "B";
+                        4'd1:    b = 8'h20;
+                        4'd2:    begin nib = ev_ts[15:12]; b = nib_hex(nib); end
+                        4'd3:    begin nib = ev_ts[11:8];  b = nib_hex(nib); end
+                        4'd4:    begin nib = ev_ts[7:4];   b = nib_hex(nib); end
+                        4'd5:    begin nib = ev_ts[3:0];   b = nib_hex(nib); end
+                        4'd6:    b = 8'h0D;
+                        4'd7:    b = 8'h0A;
                         default: b = 8'h0A;
                     endcase
                 end
@@ -135,22 +151,27 @@ module BoardLogger(
     always @(posedge CLK) begin
         if (RST) begin
             ps2_valid_r <= 1'b0; pop_valid_r <= 1'b0; hb_r <= 1'b0;
-            ev_kind <= 2'd0; ev_active <= 1'b0; ev_k <= 4'd0;
+            boot_r <= 1'b1;   // 复位释放后先发开机横幅
+            ev_kind <= 3'd0; ev_active <= 1'b0; ev_k <= 4'd0;
             q_head <= 7'd0; q_tail <= 7'd0;
         end else begin
-            // 1) 事件启动（ev_kind==0 时消费一个待发事件）
-            if (ev_kind == 2'd0 && !ev_active) begin
-                if (ps2_valid_r) begin
+            // 1) 事件启动（ev_kind==0 时消费一个待发事件，横幅优先）
+            if (ev_kind == 3'd0 && !ev_active) begin
+                if (boot_r) begin
+                    boot_r <= 1'b0;
+                    ev_kind <= 3'd4; ev_ts <= ms16;
+                    ev_active <= 1'b1; ev_k <= 4'd0;
+                end else if (ps2_valid_r) begin
                     ps2_valid_r <= 1'b0;
-                    ev_kind <= 2'd1; ev_ts <= ps2_ts_r; ev_byte <= ps2_code_r;
+                    ev_kind <= 3'd1; ev_ts <= ps2_ts_r; ev_byte <= ps2_code_r;
                     ev_active <= 1'b1; ev_k <= 4'd0;
                 end else if (pop_valid_r) begin
                     pop_valid_r <= 1'b0;
-                    ev_kind <= 2'd2; ev_ts <= pop_ts_r; ev_byte <= pop_byte_r;
+                    ev_kind <= 3'd2; ev_ts <= pop_ts_r; ev_byte <= pop_byte_r;
                     ev_active <= 1'b1; ev_k <= 4'd0;
                 end else if (hb_r) begin
                     hb_r <= 1'b0;
-                    ev_kind <= 2'd3;
+                    ev_kind <= 3'd3;
                     ev_active <= 1'b1; ev_k <= 4'd0;
                 end
             end
@@ -168,7 +189,7 @@ module BoardLogger(
                     q[q_tail] <= log_byte(ev_kind, ev_k);
                     q_tail <= q_tail + 7'd1;
                     if (ev_k == ev_len - 4'd1) begin
-                        ev_kind <= 2'd0;
+                        ev_kind <= 3'd0;
                         ev_active <= 1'b0;
                     end else begin
                         ev_k <= ev_k + 4'd1;
