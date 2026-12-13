@@ -46,23 +46,10 @@ module BoardLogger(
     reg [7:0]  ev_byte = 8'd0;
 
     wire heartbeat = (ms32 % 32'd1000 == 32'd0) && (ms32 != 32'd0);
-    // 事件锁存（无条件锁存，标志保持到被消费；冲突时消费顺序同样为 PS2 帧 > 键弹出 > 心跳）
+    // 事件标志（置位/清除统一在下方的单一 always 块内，保证综合单驱动）
     reg ps2_valid_r = 1'b0, pop_valid_r = 1'b0, hb_r = 1'b0;
     reg [7:0] ps2_code_r = 8'd0, pop_byte_r = 8'd0;
     reg [15:0] ps2_ts_r = 16'd0, pop_ts_r = 16'd0;
-    always @(posedge CLK) begin
-        if (RST) begin
-            ps2_valid_r <= 1'b0; pop_valid_r <= 1'b0; hb_r <= 1'b0;
-        end else begin
-            if (PS2_VALID) begin
-                ps2_valid_r <= 1'b1; ps2_code_r <= PS2_CODE; ps2_ts_r <= ms16;
-            end
-            if (KEY_POP_VALID) begin
-                pop_valid_r <= 1'b1; pop_byte_r <= KEY_POP; pop_ts_r <= ms16;
-            end
-            if (heartbeat) hb_r <= 1'b1;
-        end
-    end
 
     reg [3:0] ev_len;
     always @(*) begin
@@ -132,36 +119,59 @@ module BoardLogger(
     wire q_empty = (q_head == q_tail);
     wire [6:0] q_count = (q_tail - q_head) & 7'd63;
     wire [7:0] q_out = q[q_head];
-    reg [3:0] ev_k;      // 入队字节游标
+    reg [3:0] ev_k = 4'd0;      // 入队字节游标
     reg       ev_active = 1'b0;
     // UART 握手（busy 为 0 的下一拍才产生 send，避免与上一帧完成同拍竞争）
     wire uart_busy;
     wire uart_take = !q_empty && !uart_busy;
 
+    // ---------- 事件标志（置位与清除必须同块：否则综合出多驱动） ----------
+    // 单 always 块内：先"启动行"（消费标志），再"锁存新脉冲"。
+    // 若同拍有新脉冲与旧事件消费冲突，非阻塞后写（锁存）胜出，新事件不丢。
     always @(posedge CLK) begin
         if (RST) begin
+            ps2_valid_r <= 1'b0; pop_valid_r <= 1'b0; hb_r <= 1'b0;
+            ev_kind <= 2'd0; ev_active <= 1'b0; ev_k <= 4'd0;
             q_head <= 7'd0; q_tail <= 7'd0;
-            ev_kind <= 2'd0; ev_active <= 1'b0;
         end else begin
-            // 事件启动：锁存新事件
+            // 1) 事件启动（ev_kind==0 时消费一个待发事件）
             if (ev_kind == 2'd0 && !ev_active) begin
-                if (ps2_valid_r) begin ev_kind <= 2'd1; ev_ts <= ps2_ts_r; ev_byte <= ps2_code_r; ps2_valid_r <= 1'b0; ev_active <= 1'b1; ev_k <= 4'd0; end
-                else if (pop_valid_r) begin ev_kind <= 2'd2; ev_ts <= pop_ts_r; ev_byte <= pop_byte_r; pop_valid_r <= 1'b0; ev_active <= 1'b1; ev_k <= 4'd0; end
-                else if (hb_r) begin ev_kind <= 2'd3; hb_r <= 1'b0; ev_active <= 1'b1; ev_k <= 4'd0; end
+                if (ps2_valid_r) begin
+                    ps2_valid_r <= 1'b0;
+                    ev_kind <= 2'd1; ev_ts <= ps2_ts_r; ev_byte <= ps2_code_r;
+                    ev_active <= 1'b1; ev_k <= 4'd0;
+                end else if (pop_valid_r) begin
+                    pop_valid_r <= 1'b0;
+                    ev_kind <= 2'd2; ev_ts <= pop_ts_r; ev_byte <= pop_byte_r;
+                    ev_active <= 1'b1; ev_k <= 4'd0;
+                end else if (hb_r) begin
+                    hb_r <= 1'b0;
+                    ev_kind <= 2'd3;
+                    ev_active <= 1'b1; ev_k <= 4'd0;
+                end
             end
-            // 事件入队：逐字节（空间不足则等待，TX 空闲自动腾出）
+            // 2) 锁存新脉冲（无条件：入队期间的事件也保留；与启动同拍时后写胜出）
+            if (PS2_VALID) begin
+                ps2_valid_r <= 1'b1; ps2_code_r <= PS2_CODE; ps2_ts_r <= ms16;
+            end
+            if (KEY_POP_VALID) begin
+                pop_valid_r <= 1'b1; pop_byte_r <= KEY_POP; pop_ts_r <= ms16;
+            end
+            if (heartbeat) hb_r <= 1'b1;
+            // 3) 事件入队：逐字节（空间不足则等待，TX 空闲自动腾出）
             if (ev_active && ev_k != ev_len) begin
                 if (q_count < 7'd63) begin
                     q[q_tail] <= log_byte(ev_kind, ev_k);
                     q_tail <= q_tail + 7'd1;
-                    ev_k <= ev_k + 4'd1;
                     if (ev_k == ev_len - 4'd1) begin
                         ev_kind <= 2'd0;
                         ev_active <= 1'b0;
+                    end else begin
+                        ev_k <= ev_k + 4'd1;
                     end
                 end
             end
-            // TX 取走
+            // 4) TX 取走
             if (uart_take) q_head <= q_head + 7'd1;
         end
     end
