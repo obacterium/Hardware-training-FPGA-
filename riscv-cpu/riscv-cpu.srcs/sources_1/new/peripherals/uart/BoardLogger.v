@@ -21,19 +21,23 @@ module BoardLogger(
     output        TX          // UART 串行输出（接板载 USB-UART 的 TXD 引脚）
     );
 
-    // ---------- 毫秒计数（16 位事件时间戳 + 32 位心跳值） ----------
+    // ---------- 毫秒计数（16 位事件时间戳 + 32 位心跳值 + 1Hz 心跳节拍） ----------
+    // 心跳用 10 位毫秒子计数器产生，避免 ms32%1000 综合成 32 位除法器（100MHz 时序无法收敛）
     reg [16:0] prescale = 17'd0;
     reg [15:0] ms16     = 16'd0;
     reg [31:0] ms32     = 32'd0;
+    reg [9:0]  hb_cnt   = 10'd0;
     always @(posedge CLK) begin
         if (RST) begin
             prescale <= 17'd0;
             ms16     <= 16'd0;
             ms32     <= 32'd0;
+            hb_cnt   <= 10'd0;
         end else if (prescale == 17'd99_999) begin
             prescale <= 17'd0;
             ms16     <= ms16 + 16'd1;
             ms32     <= ms32 + 32'd1;
+            hb_cnt   <= (hb_cnt == 10'd999) ? 10'd0 : hb_cnt + 10'd1;
         end else begin
             prescale <= prescale + 17'd1;
         end
@@ -45,7 +49,7 @@ module BoardLogger(
     reg [15:0] ev_ts   = 16'd0;
     reg [7:0]  ev_byte = 8'd0;
 
-    wire heartbeat = (ms32 % 32'd1000 == 32'd0) && (ms32 != 32'd0);
+    wire heartbeat = (prescale == 17'd99_999) && (hb_cnt == 10'd999);   // 每 1000ms 一次
     // 事件标志（置位/清除统一在下方的单一 always 块内，保证综合单驱动）
     reg ps2_valid_r = 1'b0, pop_valid_r = 1'b0, hb_r = 1'b0;
     reg [7:0] ps2_code_r = 8'd0, pop_byte_r = 8'd0;
