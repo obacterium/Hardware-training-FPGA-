@@ -51,7 +51,10 @@ module PipelineRiscVCore #(
     output        FB_WE,          // 写使能（MEM 段 store 命中 0xFFFF_1xxx）
     output [10:0] FB_ADDR,        // 字地址 0..1199 = 字节地址[12:2]
     output [3:0]  FB_BE,          // 字节使能（sw=1111, sh=0011/1100, sb=0001<<offset）
-    output [31:0] FB_DIN
+    output [31:0] FB_DIN,
+    // ---- 键盘弹出监视（板级 UART 日志器用，INTERFACE.md §5.3 弹出语义） ----
+    output [7:0]  KEY_POP,        // 最近一次弹出的键码
+    output        KEY_POP_VALID   // 与 KEY_POP 同拍的 1 拍脉冲
     );
 
     wire cpu_clock;
@@ -309,7 +312,8 @@ module PipelineRiscVCore #(
         .SW(SW), .BTNU(RST), .BTND(IR3), .BTNL(IR1), .BTNR(IR2), .BTNC(go_s2),
         .Cycles(total_cycles),
         .PS2_CLK(PS2_CLK), .PS2_DATA(PS2_DATA),
-        .ReadData(mmio_read_data), .LED(mmio_led), .SEG7Reg(mmio_seg7)
+        .ReadData(mmio_read_data), .LED(mmio_led), .SEG7Reg(mmio_seg7),
+        .KEY_POP(KEY_POP), .KEY_POP_VALID(KEY_POP_VALID)
     );
 
     // ================= 写回 =================
@@ -460,7 +464,9 @@ module IdealPipelineRiscV #(
     output        FB_WE,
     output [10:0] FB_ADDR,
     output [3:0]  FB_BE,
-    output [31:0] FB_DIN
+    output [31:0] FB_DIN,
+    output [7:0]  KEY_POP,
+    output        KEY_POP_VALID
     );
 
     PipelineRiscVCore #(
@@ -477,6 +483,7 @@ module IdealPipelineRiscV #(
         .SEG(SEG), .AN(AN), .PC(PC), .IR(IR),
         .RDin(RDin), .MDin(MDin), .LedData(LedData),
         .RegWrite(RegWrite), .MemWrite(MemWrite),
-        .CPU_CLK(CPU_CLK), .FB_WE(FB_WE), .FB_ADDR(FB_ADDR), .FB_BE(FB_BE), .FB_DIN(FB_DIN)
+        .CPU_CLK(CPU_CLK), .FB_WE(FB_WE), .FB_ADDR(FB_ADDR), .FB_BE(FB_BE), .FB_DIN(FB_DIN),
+        .KEY_POP(KEY_POP), .KEY_POP_VALID(KEY_POP_VALID)
     );
 endmodule

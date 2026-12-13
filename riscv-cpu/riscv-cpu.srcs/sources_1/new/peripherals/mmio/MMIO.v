@@ -29,7 +29,9 @@ module MMIO(
     input         PS2_DATA,
     output [31:0] ReadData,
     output [15:0] LED,           // LED 寄存器（交给顶层/内核做显示源选择）
-    output [31:0] SEG7Reg        // 数码管寄存器（内核显示 mux 的 111 档）
+    output [31:0] SEG7Reg,       // 数码管寄存器（内核显示 mux 的 111 档）
+    output [7:0]  KEY_POP,       // 调试输出：最近一次弹出的键码（板级日志器用）
+    output        KEY_POP_VALID  // 与 KEY_POP 同拍的 1 拍脉冲
     );
 
     wire        mmio_sel = (Address[31:16] == 16'hFFFF);
@@ -91,6 +93,24 @@ module MMIO(
     end
     wire key_pop_pulse = key_ev_s2 & ~key_ev_s1;   // 读事件结束沿（LW 已锁存队首之后）
     wire key_ovf_pulse = ovf_ev_s2 & ~ovf_ev_s1;
+
+    // ---------- 弹出监视（板级日志器用）：在弹出沿同拍捕获队首（即被弹出的键码） ----------
+    reg [7:0] key_pop_data = 8'd0;
+    reg       key_pop_valid_r = 1'b0;
+    always @(posedge CLK) begin
+        if (RST) begin
+            key_pop_data    <= 8'd0;
+            key_pop_valid_r <= 1'b0;
+        end else begin
+            key_pop_valid_r <= 1'b0;
+            if (key_pop_pulse) begin
+                key_pop_data    <= key_fifo_data;   // 非阻塞：捕获弹出前的队首
+                key_pop_valid_r <= 1'b1;
+            end
+        end
+    end
+    assign KEY_POP       = key_pop_data;
+    assign KEY_POP_VALID = key_pop_valid_r;
     KeyController key_ctrl (
         .CLK(CLK), .RST(RST),
         .PS2_CLK(PS2_CLK), .PS2_DATA(PS2_DATA),

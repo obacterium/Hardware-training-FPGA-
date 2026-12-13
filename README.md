@@ -71,6 +71,9 @@ riscv-cpu/riscv-cpu.srcs/
         │   ├── PixelClock.v                   # MMCM 100MHz→25.175MHz 像素时钟
         │   ├── VGA.v                          # VGA 控制器顶层（三级像素流水）
         │   └── font8x16.mem                   # 字库点阵数据（CP437/VGA 8×16，256×16B）
+        ├── uart/                              # 板级调试串口
+        │   ├── UART_TX.v                      # 8N1 串口发送器（115200@100MHz）
+        │   └── BoardLogger.v                  # 板级运行日志器（PS2 帧/键弹出/心跳回传 PC）
         └── VGAPSDemo.v                        # 外设板级验证 demo 顶层（彩块填充 + 键盘扫描码回显）
 ```
 
@@ -247,6 +250,17 @@ riscv-cpu/riscv-cpu.srcs/
 - `game.mem`：正式游戏镜像（硬件 RNG 随机出块）；`game_demo.mem`：演示镜像（固定 O 方块自动演示），把 TetrisTop 的 `.MEM_FILE` 改成 `../../mem/game_demo.mem` 即可；
 - 键盘请使用"保守 Boot 键盘"（实测 **CHERRY KC100** 可用，选型注意见 §8.1）；
 - 分步验证镜像（`diag_mmio/diag_vga/diag_key.mem` 逐个换 `.MEM_FILE` 烧录核对）的现象清单见 `software/tetris/README.md`。
+
+### 7.7 板级运行日志（UART 回传）
+
+TetrisTop 内置 `BoardLogger`：通过板载 USB-UART（**115200 8N1**，引脚 C4）把运行数据回传 PC，用于定位板载问题（与仿真对照）：
+
+- 记录格式（ASCII 行，十六进制）：
+  - `K <ms16> <字节>` —— FPGA 每收到一个 PS/2 帧（硬件视角）；
+  - `R <ms16> <字节>` —— 游戏每弹出（读 KEY_DATA）一个键码（软件视角）；
+  - `T <ms32>` —— 每秒心跳；
+- 采集方法：烧录后用串口工具（Tera Term / PuTTY / 串口助手）连接板载串口（115200-8-N-1，无流控），保存文本到 `Tetris_Project_Planning/tmpdocs/board_log.txt` 供分析；
+- 屏幕左上角监视器同步显示：列0-1 最新帧字节、列2-5 帧计数、列6-9 时钟边沿计数、列10-11 最近弹出字节、列12-15 弹出计数。
 
 ## 8. 外设选型与上板提示
 

@@ -96,6 +96,7 @@
      - `mmio/` MMIO 寄存器组（已实现）
      - `ps2/` PS/2 键盘接收器与 FIFO（PS2Receiver/KeyFIFO/KeyController）
      - `vga/` 字符 VGA 控制器（VGACtrl/CharFB/FontROM/Palette/PixelClock/VGA）
+     - `uart/` 板级调试串口（UART_TX/BoardLogger）
      - `VGAPSDemo.v` 外设板级验证 demo 顶层
    - `mem/` —— 测试程序（.mem，Agent 不查看）
    - 约束 `constrs_1/`、测试台 `sim_1/`（位于 `riscv-cpu.srcs/` 下）

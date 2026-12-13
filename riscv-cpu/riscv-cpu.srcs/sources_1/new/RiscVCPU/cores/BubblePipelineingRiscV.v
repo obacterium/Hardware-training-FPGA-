@@ -36,7 +36,9 @@ module BubblePipelineingRiscV #(
     output        FB_WE,
     output [10:0] FB_ADDR,
     output [3:0]  FB_BE,
-    output [31:0] FB_DIN
+    output [31:0] FB_DIN,
+    output [7:0]  KEY_POP,
+    output        KEY_POP_VALID
     );
 
     PipelineRiscVCore #(
@@ -53,6 +55,7 @@ module BubblePipelineingRiscV #(
         .SEG(SEG), .AN(AN), .PC(PC), .IR(IR),
         .RDin(RDin), .MDin(MDin), .LedData(LedData),
         .RegWrite(RegWrite), .MemWrite(MemWrite),
-        .CPU_CLK(CPU_CLK), .FB_WE(FB_WE), .FB_ADDR(FB_ADDR), .FB_BE(FB_BE), .FB_DIN(FB_DIN)
+        .CPU_CLK(CPU_CLK), .FB_WE(FB_WE), .FB_ADDR(FB_ADDR), .FB_BE(FB_BE), .FB_DIN(FB_DIN),
+        .KEY_POP(KEY_POP), .KEY_POP_VALID(KEY_POP_VALID)
     );
 endmodule

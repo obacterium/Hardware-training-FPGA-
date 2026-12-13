@@ -19,7 +19,11 @@
 //         列0-1 最新扫描码（白字，2 位十六进制）
 //         列2-5 校验通过的帧计数（灰字，4 位十六进制；BAT 0xAA 为一帧）
 //         列6-9 PS2_CLK 下降沿计数（灰字，4 位十六进制；每帧 11 个下降沿）
+//         列10-11 游戏最近弹出（读 KEY_DATA）的键码（白字）
+//         列12-15 游戏弹出计数（灰字）
 //       （游戏自身不使用第 1 行，监视器持续刷新覆盖，不影响游戏画面。）
+//     * 板级 UART 日志器：BoardLogger 通过板载 USB-UART（115200 8N1）回传
+//       "K <毫秒> <帧字节>" / "R <毫秒> <弹出字节>" / "T <毫秒32>" 行，供 PC 串口工具保存分析。
 //////////////////////////////////////////////////////////////////////////////////
 
 module TetrisTop(
@@ -37,6 +41,7 @@ module TetrisTop(
     output [3:0]  VGA_B,
     output        VGA_HS,
     output        VGA_VS,
+    output        UART_TXD,     // 板级日志串口（115200 8N1，接 USB-UART TXD 引脚 C4）
     output [7:0]  SEG,
     output [7:0]  AN,
     output [15:0] LED
@@ -64,6 +69,10 @@ module TetrisTop(
     wire [10:0] fb_addr;
     wire [3:0]  fb_be;
     wire [31:0] fb_din;
+    wire [7:0]  key_pop;
+    wire        key_pop_valid;
+    wire [7:0]  mon_code;     // 监视器接收器的输出（声明前置，供日志器/显示共用）
+    wire        mon_valid;
 
     RedirectPipelineRiscV #(
         .CPU_CLOCK_INTERVAL(25),       // 2MHz
@@ -79,7 +88,16 @@ module TetrisTop(
         .SEG(SEG), .AN(AN),
         .PC(), .IR(), .RDin(), .MDin(), .LedData(),
         .RegWrite(), .MemWrite(),
-        .CPU_CLK(cpu_clk), .FB_WE(fb_we), .FB_ADDR(fb_addr), .FB_BE(fb_be), .FB_DIN(fb_din)
+        .CPU_CLK(cpu_clk), .FB_WE(fb_we), .FB_ADDR(fb_addr), .FB_BE(fb_be), .FB_DIN(fb_din),
+        .KEY_POP(key_pop), .KEY_POP_VALID(key_pop_valid)
+    );
+
+    // ---------- 板级 UART 日志器（纯旁路监听，输出格式见 BoardLogger 头注释） ----------
+    BoardLogger logger (
+        .CLK(CLK100), .RST(vga_rst),
+        .PS2_VALID(mon_valid), .PS2_CODE(mon_code),
+        .KEY_POP_VALID(key_pop_valid), .KEY_POP(key_pop),
+        .TX(UART_TXD)
     );
 
     // ---------- 键盘活动监视器（硬件层诊断，左上角覆盖显示） ----------
@@ -90,8 +108,6 @@ module TetrisTop(
     end
     wire mon_rx_rst = (mon_rx_por < 17'd100_000);
 
-    wire [7:0] mon_code;
-    wire       mon_valid;
     PS2Receiver mon_rx (
         .CLK(CLK100), .RST(mon_rx_rst),
         .PS2_CLK(PS2_CLK), .PS2_DATA(PS2_DATA),
@@ -113,11 +129,19 @@ module TetrisTop(
         if (mon_rx_rst) mon_edges <= 16'd0;
         else if (mon_clk_s2_d & ~mon_clk_s2) mon_edges <= mon_edges + 16'd1;
     end
+    // 游戏侧弹出计数（KEY_DATA 读次数，CLK100 域）
+    reg [15:0] mon_pop_cnt = 16'd0;
+    always @(posedge CLK100) begin
+        if (mon_rx_rst) mon_pop_cnt <= 16'd0;
+        else if (key_pop_valid) mon_pop_cnt <= mon_pop_cnt + 16'd1;
+    end
 
     // 同步到 pclk 域（显示用）
     reg [7:0]  mon_code_s1 = 8'd0, mon_code_s2 = 8'd0;
     reg [15:0] mon_frm_s1 = 16'd0, mon_frm_s2 = 16'd0;
     reg [15:0] mon_edg_s1 = 16'd0, mon_edg_s2 = 16'd0;
+    reg [7:0]  mon_pop_s1 = 8'd0, mon_pop_s2 = 8'd0;
+    reg [15:0] mon_popc_s1 = 16'd0, mon_popc_s2 = 16'd0;
     always @(posedge pclk) begin
         mon_code_s1 <= mon_code;
         mon_code_s2 <= mon_code_s1;
@@ -125,6 +149,10 @@ module TetrisTop(
         mon_frm_s2  <= mon_frm_s1;
         mon_edg_s1  <= mon_edges;
         mon_edg_s2  <= mon_edg_s1;
+        mon_pop_s1  <= key_pop;
+        mon_pop_s2  <= mon_pop_s1;
+        mon_popc_s1 <= mon_pop_cnt;
+        mon_popc_s2 <= mon_popc_s1;
     end
 
     function [7:0] mon_hex(input [3:0] d);
@@ -149,19 +177,32 @@ module TetrisTop(
     wire [15:0] m_edg_l1 = {4'h9, 4'h0, mon_hex(mon_edg_s2[3:0])};
     wire [31:0] m_word3  = {m_edg_h2, m_edg_h3};   // 列6-7
     wire [31:0] m_word4  = {m_edg_l1, m_edg_l2};   // 列8-9
+    // 列10-11：最近一次弹出的键码（白字，游戏侧视角）；列12-15：弹出计数（灰字）
+    wire [15:0] m_pop_hi = {4'h1, 4'h0, mon_hex(mon_pop_s2[7:4])};
+    wire [15:0] m_pop_lo = {4'h1, 4'h0, mon_hex(mon_pop_s2[3:0])};
+    wire [31:0] m_word5  = {m_pop_lo, m_pop_hi};
+    wire [15:0] m_pc_h3  = {4'h9, 4'h0, mon_hex(mon_popc_s2[15:12])};
+    wire [15:0] m_pc_h2  = {4'h9, 4'h0, mon_hex(mon_popc_s2[11:8])};
+    wire [15:0] m_pc_l2  = {4'h9, 4'h0, mon_hex(mon_popc_s2[7:4])};
+    wire [15:0] m_pc_l1  = {4'h9, 4'h0, mon_hex(mon_popc_s2[3:0])};
+    wire [31:0] m_word6  = {m_pc_h2, m_pc_h3};     // 列12-13
+    wire [31:0] m_word7  = {m_pc_l1, m_pc_l2};     // 列14-15
 
-    // 循环刷新第 1 行的 5 个字（字地址 0-4）；CPU 帧缓冲写入时暂停，优先级归 CPU
+    // 循环刷新第 1 行的 8 个字（字地址 0-7）；CPU 帧缓冲写入时暂停，优先级归 CPU
     reg [2:0] mon_phase = 3'd0;
     always @(posedge pclk) begin
         if (vga_rst) mon_phase <= 3'd0;
-        else if (!fb_we) mon_phase <= (mon_phase == 3'd4) ? 3'd0 : mon_phase + 3'd1;
+        else if (!fb_we) mon_phase <= (mon_phase == 3'd7) ? 3'd0 : mon_phase + 3'd1;
     end
     wire        mon_we   = !vga_rst && !fb_we;
     wire [10:0] mon_addr = {8'd0, mon_phase};
     wire [31:0] mon_din  = (mon_phase == 3'd0) ? m_word0 :
                            (mon_phase == 3'd1) ? m_word1 :
                            (mon_phase == 3'd2) ? m_word2 :
-                           (mon_phase == 3'd3) ? m_word3 : m_word4;
+                           (mon_phase == 3'd3) ? m_word3 :
+                           (mon_phase == 3'd4) ? m_word4 :
+                           (mon_phase == 3'd5) ? m_word5 :
+                           (mon_phase == 3'd6) ? m_word6 : m_word7;
 
     // ---------- VGA 字符控制器（帧缓冲 A 口：CPU 写入优先，监视器持续刷新） ----------
     wire        fb_a_we   = fb_we | mon_we;
