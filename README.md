@@ -22,11 +22,11 @@
 
 ```
 software/tetris/
-├── README.md                     # 软件构建、RAM 布局与仿真步骤
-├── stage0/                       # RARS 与 FPGA 启动自检、ROM 导出和仿真测试台
-├── stage1/                       # 游戏核心、RARS 终端原型和固定输入回归
-├── stage2/                       # MMIO、PS/2、字符显存驱动和独立自检入口
-├── stage3/                       # 正式与演示固件、构建入口和 CPU RTL 联调测试台
+├── README.md                     # 游戏规则、按键、构建流程、RAM 布局、CPU 适配要点、仿真与上板步骤
+├── stage0/tetris_tb.sv           # 游戏仿真测试台（PS/2 注键：A/P/P/R，验证渲染、键盘链路、暂停/恢复/重开）
+├── stage1/game.s                 # 游戏主程序（RARS 汇编，纯 RV32I，唯一软件入口）
+├── stage2/io.inc                 # MMIO 偏移、帧缓冲格式、数据 RAM 布局、常量与 mmio_base 宏
+├── stage3/build.ps1              # ROM 构建脚本（RARS 汇编 → mem/tetris.mem，2048 行补零）
 └── delivery/                     # 已验证镜像、测试报告、演示和上板验收材料
 ```
 
